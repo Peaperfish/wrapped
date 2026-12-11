@@ -1,6 +1,17 @@
 //! Native menu-bar icon (NSStatusItem + NSMenu; no web view).
 //!
-//! Reopening the app while it runs opens the dashboard too.
+//! Reopening the app while it runs opens the dashboard too, even when the
+//! menu-bar icon is hidden (`menu_bar.show_icon = false`).
+//!
+//! Positioning: AppKit provides no explicit status-item index API, so ordering
+//! works through `NSStatusItem.autosaveName` (`"WrappedStatusItem"`) and its
+//! `NSUserDefaults` entry (`"NSStatusItem Preferred Position WrappedStatusItem"`,
+//! measured in points from the right edge of the menu bar; larger values sort
+//! further left). On first run Wrapped seeds a large offset once so it prefers
+//! the leftmost status-icon slot, never overwriting an existing value or a
+//! manual ⌘-drag by the user. Because `NSStatusBar::removeStatusItem:` clears
+//! that key in `NSUserDefaults`, hiding the icon snapshots and restores the
+//! saved preferred position around removal.
 //!
 //! Menu: status line, Open Dashboard…, Settings… (Finish Setup… until the
 //! first-launch checklist is done), Pause for 1 hour / until tomorrow /
@@ -8,7 +19,7 @@
 //! the app delegate (to flush on termination), the menu delegate (to refresh
 //! the status line when the menu opens) and the target of every menu item.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use chrono::{Local, TimeZone};
@@ -19,7 +30,9 @@ use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
     NSStatusItem, NSWorkspace,
 };
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString, NSURL};
+use objc2_foundation::{
+    NSNotification, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults,
+};
 use wrapped_core::{Clock, Pause, SystemClock};
 
 use super::{log, with_state};
@@ -27,15 +40,29 @@ use super::{log, with_state};
 /// `NSSquareStatusItemLength`
 const SQUARE_LENGTH: f64 = -2.0;
 
+/// Stable `NSStatusItem.autosaveName` so macOS persists positioning across
+/// application and system restarts.
+const AUTOSAVE_NAME: &str = "WrappedStatusItem";
+const PREFERRED_POSITION_KEY: &str = "NSStatusItem Preferred Position WrappedStatusItem";
+const POSITION_SEEDED_KEY: &str = "WrappedStatusItemPositionSeeded";
+/// Distance-from-right sort key seeded once on first launch so AppKit places
+/// Wrapped at the leftmost status-item slot by default while packing items
+/// contiguously. Any manual ⌘-drag overwrites the key and is preserved.
+const LEFTMOST_PREFERRED_POSITION: f64 = 10_000.0;
+
+struct StatusWidgets {
+    status_item: Retained<NSStatusItem>,
+    status_line: Retained<NSMenuItem>,
+    resume_item: Retained<NSMenuItem>,
+    settings_item: Retained<NSMenuItem>,
+    shown_paused: Option<bool>,
+    shown_setup: Option<bool>,
+}
+
 pub struct Ivars {
     data_dir: PathBuf,
     db: PathBuf,
-    status_item: OnceCell<Retained<NSStatusItem>>,
-    status_line: OnceCell<Retained<NSMenuItem>>,
-    resume_item: OnceCell<Retained<NSMenuItem>>,
-    settings_item: OnceCell<Retained<NSMenuItem>>,
-    shown_paused: std::cell::Cell<Option<bool>>,
-    shown_setup: std::cell::Cell<Option<bool>>,
+    widgets: RefCell<Option<StatusWidgets>>,
 }
 
 define_class!(
@@ -149,12 +176,7 @@ impl Delegate {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             data_dir,
             db,
-            status_item: OnceCell::new(),
-            status_line: OnceCell::new(),
-            resume_item: OnceCell::new(),
-            settings_item: OnceCell::new(),
-            shown_paused: std::cell::Cell::new(None),
-            shown_setup: std::cell::Cell::new(None),
+            widgets: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -172,42 +194,73 @@ impl Delegate {
         });
     }
 
-    /// Update the status line, Resume availability and icon from the engine.
+    /// Sync menu-bar icon visibility, status line, Resume availability and icon
+    /// from the engine.
     fn refresh(&self) {
-        let Some(pause) = with_state(|st| {
-            let p = st.engine.settings().pause;
-            (st.engine.is_paused(), p, st.engine.is_setup_mode())
+        let Some((paused, p, setup, show_icon)) = with_state(|st| {
+            let s = st.engine.settings();
+            (
+                st.engine.is_paused(),
+                s.pause,
+                st.engine.is_setup_mode(),
+                s.show_menu_bar_icon,
+            )
         }) else {
             return;
         };
-        let (paused, p, setup) = pause;
         let iv = self.ivars();
-        if let Some(line) = iv.status_line.get() {
-            let text = if setup {
-                "Wrapped: finish setup to start recording".to_string()
-            } else {
-                status_text(paused, p)
-            };
-            line.setTitle(&NSString::from_str(&text));
+        if !show_icon {
+            let removed = iv.widgets.borrow_mut().take();
+            if let Some(w) = removed {
+                let defaults = NSUserDefaults::standardUserDefaults();
+                preserve_preferred_position_across(&defaults, || {
+                    NSStatusBar::systemStatusBar().removeStatusItem(&w.status_item);
+                });
+            }
+            return;
         }
-        if iv.shown_setup.get() != Some(setup)
-            && let Some(it) = iv.settings_item.get()
-        {
-            iv.shown_setup.set(Some(setup));
-            it.setTitle(&NSString::from_str(if setup {
+        if iv.widgets.borrow().is_none() {
+            let built = build_widgets(self, self.mtm());
+            *iv.widgets.borrow_mut() = Some(built);
+        }
+        let (status_item, status_line, resume_item, settings_item, update_setup, update_paused) = {
+            let mut guard = iv.widgets.borrow_mut();
+            let Some(w) = guard.as_mut() else {
+                return;
+            };
+            let update_setup = w.shown_setup != Some(setup);
+            if update_setup {
+                w.shown_setup = Some(setup);
+            }
+            let update_paused = w.shown_paused != Some(paused);
+            if update_paused {
+                w.shown_paused = Some(paused);
+            }
+            (
+                w.status_item.clone(),
+                w.status_line.clone(),
+                w.resume_item.clone(),
+                w.settings_item.clone(),
+                update_setup,
+                update_paused,
+            )
+        };
+        let text = if setup {
+            "Wrapped: finish setup to start recording".to_string()
+        } else {
+            status_text(paused, p)
+        };
+        status_line.setTitle(&NSString::from_str(&text));
+        if update_setup {
+            settings_item.setTitle(&NSString::from_str(if setup {
                 "Finish Setup…"
             } else {
                 "Settings…"
             }));
         }
-        if let Some(r) = iv.resume_item.get() {
-            r.setEnabled(paused);
-        }
-        if iv.shown_paused.get() != Some(paused) {
-            iv.shown_paused.set(Some(paused));
-            if let Some(item) = iv.status_item.get() {
-                set_icon(item, paused, self.mtm());
-            }
+        resume_item.setEnabled(paused);
+        if update_paused {
+            set_icon(&status_item, paused, self.mtm());
         }
     }
 }
@@ -282,12 +335,35 @@ fn item(
     it
 }
 
-/// Create the status item and its menu.
-pub fn install(delegate: &Retained<Delegate>, mtm: MainThreadMarker) {
+fn seed_preferred_position_once(defaults: &NSUserDefaults) {
+    let seeded_key = NSString::from_str(POSITION_SEEDED_KEY);
+    if !defaults.boolForKey(&seeded_key) {
+        let pos_key = NSString::from_str(PREFERRED_POSITION_KEY);
+        if defaults.objectForKey(&pos_key).is_none() {
+            defaults.setDouble_forKey(LEFTMOST_PREFERRED_POSITION, &pos_key);
+        }
+        defaults.setBool_forKey(true, &seeded_key);
+    }
+}
+
+fn preserve_preferred_position_across(defaults: &NSUserDefaults, remove: impl FnOnce()) {
+    let pos_key = NSString::from_str(PREFERRED_POSITION_KEY);
+    let saved = defaults.objectForKey(&pos_key);
+    remove();
+    if let Some(pos) = saved {
+        unsafe { defaults.setObject_forKey(Some(&pos), &pos_key) };
+    }
+}
+
+fn build_widgets(delegate: &Delegate, mtm: MainThreadMarker) -> StatusWidgets {
+    seed_preferred_position_once(&NSUserDefaults::standardUserDefaults());
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(SQUARE_LENGTH);
+    status_item.setAutosaveName(Some(&NSString::from_str(AUTOSAVE_NAME)));
+    status_item.setVisible(true);
+
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
-    menu.setDelegate(Some(ProtocolObject::from_ref(&**delegate)));
+    menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
 
     let status_line = item(mtm, "Wrapped: tracking", None, "", delegate);
     status_line.setEnabled(false);
@@ -324,8 +400,8 @@ pub fn install(delegate: &Retained<Delegate>, mtm: MainThreadMarker) {
         "",
         delegate,
     ));
-    let resume = item(mtm, "Resume", Some(sel!(resume:)), "", delegate);
-    menu.addItem(&resume);
+    let resume_item = item(mtm, "Resume", Some(sel!(resume:)), "", delegate);
+    menu.addItem(&resume_item);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&item(
         mtm,
@@ -338,19 +414,65 @@ pub fn install(delegate: &Retained<Delegate>, mtm: MainThreadMarker) {
     menu.addItem(&item(mtm, "Quit Wrapped", Some(sel!(quit:)), "q", delegate));
     status_item.setMenu(Some(&menu));
 
-    let iv = delegate.ivars();
-    let _ = iv.status_item.set(status_item);
-    let _ = iv.status_line.set(status_line);
-    let _ = iv.resume_item.set(resume);
-    let _ = iv.settings_item.set(settings_item);
+    StatusWidgets {
+        status_item,
+        status_line,
+        resume_item,
+        settings_item,
+        shown_paused: None,
+        shown_setup: None,
+    }
+}
+
+/// Register the tray delegate and create the status item if enabled in settings.
+pub fn install(delegate: &Retained<Delegate>, _mtm: MainThreadMarker) {
     TRAY.with(|t| *t.borrow_mut() = Some(delegate.clone()));
     delegate.refresh();
 }
 
-/// Refresh after a tick (a timed pause may have expired).
+/// Refresh after a tick or settings change (visibility or timed pause may have changed).
 pub fn refresh() {
     let d = TRAY.with(|t| t.borrow().clone());
     if let Some(d) = d {
-        d.refresh();
+        autoreleasepool(|_| d.refresh());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2::AnyThread;
+
+    use super::*;
+
+    #[test]
+    fn preferred_position_seeds_leftmost_once_and_preserves_manual_move_across_hide() {
+        let suite_name = format!(
+            "io.github.peaperfish.wrapped.tray-test-{}",
+            std::process::id()
+        );
+        let ns_suite = NSString::from_str(&suite_name);
+        let defaults =
+            NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&ns_suite)).unwrap();
+        defaults.removePersistentDomainForName(&ns_suite);
+
+        let pos_key = NSString::from_str(PREFERRED_POSITION_KEY);
+
+        // First run: seeds the leftmost preferred position once.
+        seed_preferred_position_once(&defaults);
+        assert_eq!(defaults.doubleForKey(&pos_key), LEFTMOST_PREFERRED_POSITION);
+
+        // User manually Cmd-drags the icon to offset 320 pt from the right edge.
+        defaults.setDouble_forKey(320.0, &pos_key);
+        // Next launch: must not overwrite the user's manual position.
+        seed_preferred_position_once(&defaults);
+        assert_eq!(defaults.doubleForKey(&pos_key), 320.0);
+
+        // Hiding the icon (where AppKit's removeStatusItem: clears the key) restores it.
+        preserve_preferred_position_across(&defaults, || {
+            defaults.removeObjectForKey(&pos_key);
+        });
+        assert_eq!(defaults.doubleForKey(&pos_key), 320.0);
+
+        defaults.removePersistentDomainForName(&ns_suite);
     }
 }

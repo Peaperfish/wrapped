@@ -13,6 +13,7 @@
   import DataSection from "./settings/DataSection.svelte";
   import ExcludeSection from "./settings/ExcludeSection.svelte";
   import FoldersSection from "./settings/FoldersSection.svelte";
+  import GeneralSection from "./settings/GeneralSection.svelte";
   import TrackingSection from "./settings/TrackingSection.svelte";
   import RecapsSection from "./settings/RecapsSection.svelte";
   import type { Meta } from "./types";
@@ -26,8 +27,19 @@
   }
   let { meta, onchanged, onclose }: Props = $props();
 
-  type SectionId = "tracking" | "exclude" | "folders" | "ai" | "recaps" | "appearance" | "data";
+  const isWindows = navigator.userAgent.includes("Windows");
+
+  type SectionId =
+    | "general"
+    | "tracking"
+    | "exclude"
+    | "folders"
+    | "ai"
+    | "recaps"
+    | "appearance"
+    | "data";
   const sections = $derived<{ id: SectionId; title: string }[]>([
+    ...(!isWindows ? [{ id: "general" as const, title: "General" }] : []),
     { id: "tracking", title: "Tracking" },
     { id: "exclude", title: "Exclude list" },
     { id: "folders", title: "Folders" },
@@ -39,7 +51,7 @@
     { id: "data", title: "Data" },
   ]);
 
-  let current = $state<SectionId>("tracking");
+  let current = $state<SectionId>(isWindows ? "tracking" : "general");
   let dialog: HTMLDivElement | undefined = $state();
 
   const FOCUSABLE =
@@ -127,7 +139,9 @@
     <div class="content">
       <button class="close" aria-label="Close settings" title="Close (Esc)" onclick={onclose}>✕</button>
       <div class="panel" role="tabpanel" id="panel-{current}" aria-labelledby="tab-{current}">
-        {#if current === "tracking"}
+        {#if current === "general"}
+          <GeneralSection {meta} {onchanged} />
+        {:else if current === "tracking"}
           <TrackingSection {meta} {onchanged} />
         {:else if current === "exclude"}
           <ExcludeSection {meta} {onchanged} />

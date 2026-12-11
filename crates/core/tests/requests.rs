@@ -200,3 +200,51 @@ fn existing_install_skips_setup_and_keeps_its_settings() {
     assert_eq!(after, expected);
     assert!(e.running_collectors().contains(&"git"));
 }
+
+#[test]
+fn hiding_menu_bar_icon_persists_and_does_not_interrupt_tracking() {
+    let dir = std::env::temp_dir().join(format!("wrapped-menubar-req-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("wrapped.db");
+
+    {
+        let store = Store::open(&db).unwrap();
+        let (mut e, c) = engine(store);
+        assert!(e.settings().show_menu_bar_icon);
+
+        app(&mut e, "com.apple.Safari");
+        c.advance_ms(300_000);
+
+        ok(req(
+            &mut e,
+            ctl::CMD_SET_SETTINGS,
+            json!({"settings": {"menu_bar.show_icon": false}}),
+        ));
+        assert!(!e.settings().show_menu_bar_icon);
+        assert_eq!(
+            err_code(req(
+                &mut e,
+                ctl::CMD_SET_SETTINGS,
+                json!({"settings": {"menu_bar.show_icon": "nope"}})
+            )),
+            "invalid"
+        );
+        assert!(!e.settings().show_menu_bar_icon);
+
+        // Activity tracking and database writes continue while the icon is hidden.
+        c.advance_ms(300_000);
+        app(&mut e, "com.apple.Terminal");
+        c.advance_ms(300_000);
+        e.shutdown().unwrap();
+    }
+
+    {
+        let store = Store::open(&db).unwrap();
+        let (loaded, skipped) = store.load_settings().unwrap();
+        assert!(skipped.is_empty());
+        assert!(!loaded.show_menu_bar_icon);
+        assert!(store.has_any_data().unwrap());
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

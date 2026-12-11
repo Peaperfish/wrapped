@@ -87,6 +87,8 @@ pub struct SettingsMeta {
     /// `"not_determined"`, `"unavailable"` (not inside Wrapped.app), or
     /// `"unknown"` (never asked).
     pub notify_permission: String,
+    /// Show the macOS menu bar icon (`menu_bar.show_icon`).
+    pub show_menu_bar_icon: bool,
 }
 
 /// One author email found by `git_emails` (setup and Settings).
