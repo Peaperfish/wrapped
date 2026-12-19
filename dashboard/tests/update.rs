@@ -6,14 +6,15 @@
 use std::cmp::Ordering;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use serde_json::json;
 use wrapped_dashboard::types::UpdateCheckResult;
 use wrapped_dashboard::update::{
-    ResponseHeaders, check_for_updates_with_client, compare_versions, handle_release_response,
-    parse_semver, validate_release_url,
+    REQUEST_TIMEOUT, ResponseHeaders, check_for_updates_with_client, compare_versions,
+    handle_release_response, parse_semver, validate_release_url,
 };
 
 const OFFICIAL_RELEASE_URL: &str = "https://github.com/Peaperfish/wrapped/releases/tag/v0.2.0";
@@ -267,7 +268,7 @@ fn http_transport_sends_minimal_headers_and_parses_update_available() {
         req
     });
 
-    let client = test_client(Duration::from_secs(2));
+    let client = test_client(REQUEST_TIMEOUT);
     let url = format!("http://{addr}/repos/Peaperfish/wrapped/releases/latest");
     let result =
         tauri::async_runtime::block_on(check_for_updates_with_client(&client, &url, "0.1.0"));
@@ -291,29 +292,34 @@ fn http_transport_sends_minimal_headers_and_parses_update_available() {
 
 #[test]
 fn http_transport_classifies_timeout_offline_and_rate_limit() {
-    // Timeout: accept the TCP connection and stall past the client timeout.
+    // Timeout: accept the TCP connection and hold it open until the client times out.
     {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
         let server = thread::spawn(move || {
             let (_stream, _) = listener.accept().unwrap();
-            thread::sleep(Duration::from_millis(400));
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
         });
         let client = test_client(Duration::from_millis(120));
         let url = format!("http://{addr}/releases/latest");
         let result =
             tauri::async_runtime::block_on(check_for_updates_with_client(&client, &url, "0.1.0"));
-        assert_eq!(result, UpdateCheckResult::Timeout);
+        let _ = done_tx.send(());
         server.join().unwrap();
+        assert_eq!(result, UpdateCheckResult::Timeout);
     }
 
     // Offline / unreachable: connect to a closed loopback port.
+    // Windows retries refused loopback SYNs for ~2 s before surfacing
+    // WSAECONNREFUSED, so use the production timeout (10 s) rather than a
+    // 2 s timeout that races with Windows's retry window.
     {
         let addr = {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.local_addr().unwrap()
         };
-        let client = test_client(Duration::from_secs(2));
+        let client = test_client(REQUEST_TIMEOUT);
         let url = format!("http://{addr}/releases/latest");
         let result =
             tauri::async_runtime::block_on(check_for_updates_with_client(&client, &url, "0.1.0"));
@@ -331,7 +337,7 @@ fn http_transport_classifies_timeout_offline_and_rate_limit() {
             let reply = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 45\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
             stream.write_all(reply.as_bytes()).unwrap();
         });
-        let client = test_client(Duration::from_secs(2));
+        let client = test_client(REQUEST_TIMEOUT);
         let url = format!("http://{addr}/releases/latest");
         let result =
             tauri::async_runtime::block_on(check_for_updates_with_client(&client, &url, "0.1.0"));
