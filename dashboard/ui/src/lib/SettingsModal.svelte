@@ -27,8 +27,6 @@
   }
   let { meta, onchanged, onclose }: Props = $props();
 
-  const isWindows = navigator.userAgent.includes("Windows");
-
   type SectionId =
     | "general"
     | "tracking"
@@ -39,7 +37,7 @@
     | "appearance"
     | "data";
   const sections = $derived<{ id: SectionId; title: string }[]>([
-    ...(!isWindows ? [{ id: "general" as const, title: "General" }] : []),
+    { id: "general", title: "General" },
     { id: "tracking", title: "Tracking" },
     { id: "exclude", title: "Exclude list" },
     { id: "folders", title: "Folders" },
@@ -51,7 +49,7 @@
     { id: "data", title: "Data" },
   ]);
 
-  let current = $state<SectionId>(isWindows ? "tracking" : "general");
+  let current = $state<SectionId>("general");
   let dialog: HTMLDivElement | undefined = $state();
 
   const FOCUSABLE =

@@ -167,6 +167,8 @@ pub struct AiMeta {
 /// Everything the window needs before it asks for numbers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Meta {
+    /// Installed application version (`CARGO_PKG_VERSION`, semantic version).
+    pub version: String,
     /// Build id of this dashboard (short git hash, `-dirty` when uncommitted).
     pub build: String,
     pub db_path: String,
@@ -594,6 +596,32 @@ pub struct RecapJson {
     pub slides: Vec<SlideJson>,
 }
 
+/// Outcome of a manual check against the official GitHub Releases API.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum UpdateCheckResult {
+    UpToDate {
+        current_version: String,
+        latest_version: String,
+    },
+    UpdateAvailable {
+        current_version: String,
+        latest_version: String,
+        release_url: String,
+        release_name: Option<String>,
+        published_at: Option<String>,
+    },
+    Timeout,
+    Offline,
+    RateLimited {
+        /// UTC epoch milliseconds when the GitHub rate limit resets, if provided.
+        reset_at_ms: Option<i64>,
+    },
+    Error {
+        message: String,
+    },
+}
+
 /// Every exported type: (file name, TypeScript source). Integers are plain
 /// `number`s (dates, counts and UTC ms all fit in 2^53).
 pub fn typescript_files() -> Vec<(String, String)> {
@@ -618,6 +646,7 @@ pub fn typescript_files() -> Vec<(String, String)> {
         ExportResult,
         HeatmapMetric,
         Meta,
+        UpdateCheckResult,
         DriveHealthMeta,
         DriveHealthSnapshot,
         RangeJson,

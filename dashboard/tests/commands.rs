@@ -67,6 +67,7 @@ fn meta_lists_collectors_metrics_and_data_bounds() {
     assert_eq!(m.earliest_date.as_deref(), Some("2025-12-29"));
     // The open session's end: the last flush.
     assert_eq!(m.last_flush_ms, Some(last_flush().utc_ms));
+    assert_eq!(m.version, env!("CARGO_PKG_VERSION"));
     assert!(!m.build.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

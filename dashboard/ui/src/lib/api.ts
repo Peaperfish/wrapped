@@ -9,6 +9,7 @@ import type {
   RecapEntryJson,
   RecapJson,
   SummaryJson,
+  UpdateCheckResult,
   YearSeries,
 } from "./types";
 
@@ -111,3 +112,11 @@ export const saveRecapPng = (period: string, file: string, png: Uint8Array): Pro
 
 /** Show a saved slide in Finder (only inside ~/Downloads/Wrapped). */
 export const revealExport = (path: string): Promise<void> => invoke<void>("reveal_export", { path });
+
+/** Manually check the official Peaperfish/wrapped GitHub Releases API once. */
+export const checkForUpdates = (): Promise<UpdateCheckResult> =>
+  invoke<UpdateCheckResult>("check_for_updates");
+
+/** Open a validated official Peaperfish/wrapped GitHub release page in the browser. */
+export const openReleaseUrl = (url: string): Promise<void> =>
+  invoke<void>("open_release_url", { url });

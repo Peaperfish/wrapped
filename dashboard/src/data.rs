@@ -162,6 +162,7 @@ pub fn meta(db: Option<&Path>, today: NaiveDate) -> Result<Meta> {
         None
     };
     Ok(Meta {
+        version: env!("CARGO_PKG_VERSION").to_string(),
         build: env!("WRAPPED_BUILD_ID").to_string(),
         db_path: db.map(|p| p.display().to_string()).unwrap_or_default(),
         db_found: opened.is_some(),

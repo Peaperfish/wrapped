@@ -32,6 +32,8 @@ Activity data is stored in a SQLite database on your device. Wrapped has no acco
 
 Choose what to collect during setup or in Settings. You can pause collection from the menu bar or system tray, exclude apps, and export your data as JSON or CSV or delete it from Settings.
 
+The only network request Wrapped can make is a manual update check when you press **Check for Updates** in **Settings → General**. That sends a single read-only HTTPS GET request to the official GitHub Releases API (`https://api.github.com/repos/Peaperfish/wrapped/releases/latest`) with a `Wrapped/<version>` user agent and standard GitHub API headers. No activity data, identifiers, or telemetry are sent, and Wrapped never checks automatically, downloads binaries, or installs updates. If an update is available, **View Release** opens the official `Peaperfish/wrapped` GitHub release page in your default browser.
+
 ## Roadmap
 
 See the [roadmap and project history](docs/ROADMAP.md) for the proposed releases and original milestones. For background on the project, see the [design notes](docs/DESIGN.md).

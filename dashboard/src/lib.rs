@@ -12,6 +12,7 @@
 pub mod data;
 pub mod names;
 pub mod types;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -410,6 +411,24 @@ fn debug_log(state: State<'_, AppState>, msg: String) {
     state.log(&msg.chars().take(300).collect::<String>());
 }
 
+/// Manually check the official Peaperfish/wrapped GitHub Releases API once.
+#[tauri::command]
+async fn check_for_updates(app: tauri::AppHandle) -> types::UpdateCheckResult {
+    let t = Instant::now();
+    let result = update::check_for_updates(env!("CARGO_PKG_VERSION")).await;
+    app.state::<AppState>().log(&format!(
+        "check_for_updates: {:.2} ms",
+        t.elapsed().as_secs_f64() * 1e3
+    ));
+    result
+}
+
+/// Open a validated official Peaperfish/wrapped GitHub release page in the browser.
+#[tauri::command(async)]
+fn open_release_url(url: String) -> data::Result<()> {
+    update::open_release_url(&url)
+}
+
 /// The page has rendered its first frame with data: show the window.
 #[tauri::command]
 fn ready(window: WebviewWindow, state: State<'_, AppState>) {
@@ -545,7 +564,9 @@ pub fn main() -> i32 {
             reveal_export,
             debug_enabled,
             debug_log,
-            set_window_theme
+            set_window_theme,
+            check_for_updates,
+            open_release_url
         ])
         .setup(move |app| {
             #[cfg(windows)]

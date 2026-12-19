@@ -150,6 +150,7 @@ Live CPU/GPU/RAM, temps, fans, disk read/write speed, network speed, swap. Updat
 - “Delete everything” button.  
 - Export all data to CSV / JSON.  
 - App states clearly what is never tracked.
+- Manual update check only (Settings → General → Check for Updates): makes a single read-only GET request to the official `Peaperfish/wrapped` GitHub Releases API when pressed; no automatic polling, downloads, installation, or telemetry.
 
 ## 13\. Platform notes
 
