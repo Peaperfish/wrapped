@@ -8,29 +8,37 @@
 
 Wrapped is a local-only desktop app that shows how you spend time on your computer, displays live hardware stats, and turns your activity into recaps.
 
-**Download [Wrapped 0.1.0](https://github.com/Peaperfish/wrapped/releases/tag/v0.1.0).** Choose the ZIP for your operating system and processor. The release page also includes SHA-256 checksums.
+**Download [Wrapped 0.1.1](https://github.com/Peaperfish/wrapped/releases/tag/v0.1.1).** Choose the ZIP for your operating system and processor. The release page also includes SHA-256 checksums (`SHA256SUMS.txt`). See the [0.1.1 release notes](docs/release-notes/RELEASE_NOTES_0.1.1.md) for full details.
 
 ## Download and launch
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| macOS | `wrapped-0.1.0-macos-arm64.zip` | Apple Silicon (M-series) and macOS 13 or later |
-| Windows | `wrapped-0.1.0-windows-x64.zip` | Windows 10 or 11 on x64 and the Microsoft Edge WebView2 Runtime |
+| macOS | `wrapped-0.1.1-macos-arm64.zip` | Apple Silicon (M-series) and macOS 13 or later |
+| Windows | `wrapped-0.1.1-windows-x64.zip` | Windows 10 or 11 on x64 and the Microsoft Edge WebView2 Runtime |
 
-**macOS.** Extract the ZIP, move `Wrapped.app` to `~/Applications`, and open it from Finder. Use the Wrapped menu bar icon to open the dashboard. The app is ad hoc signed and the release has no notarization.
+**macOS.** Extract the ZIP, move `Wrapped.app` to `~/Applications`, and open it from Finder. Use the Wrapped menu bar icon to open the dashboard, or hide the menu bar icon in **Settings → General** and reopen Wrapped from Spotlight or `~/Applications`. The app is ad hoc signed and the release has no notarization.
 
 **Windows.** Extract the entire ZIP into a folder you plan to keep, such as `%LOCALAPPDATA%\Programs\Wrapped`. Keep the extracted files together and run `Wrapped.exe`. Use the Wrapped icon in the system tray to reopen the dashboard.
 
-On first launch, choose which collectors to enable in the setup checklist, then select **Start recording**.
+On first launch, choose which collectors to enable in the setup checklist, then select **Start recording**. When upgrading from 0.1.0, quit Wrapped first and replace the app bundle or extracted folder; your SQLite database and settings are preserved.
 
-## What shipped in 0.1.0
+## What's in Wrapped
 
-- **Overview** shows screen time, top apps, and daily activity. Pick a preset or custom date range and explore the year heatmap.
+- **Overview** shows screen time, top apps, daily activity, and local AI token usage (including Claude Code, Codex CLI, Google Antigravity, and Kimi Code CLI). Pick a preset or custom date range and explore the year heatmap.
 - **Now** shows live CPU, memory, disk, network, and other readings exposed by your hardware. The live readings stay in memory while the tab is visible.
 - **Recaps** turns weekly, monthly, and yearly activity into story slides. Export individual slides as 1080 × 1920 portrait PNGs or opt in to recap notifications in Settings.
 - **Drive Health** is an opt-in macOS collector for supported internal NVMe drives. It uses an existing `smartctl` installation from smartmontools.
 
-The Windows build and smoke tests passed in native Windows CI, and 0.1.0 passed a manual check in Parallels. Brian Wang also completed a check on a physical Windows PC. Windows Drive Health remains deferred. See [Windows setup and validation](docs/MILESTONE9.md).
+### New in 0.1.1
+
+- Official Wrapped branding and icons across macOS, Windows, and the dashboard.
+- macOS menu bar icon visibility toggle in **Settings → General** and leftmost first-run positioning.
+- Kimi Code CLI token usage tracking in the AI usage collector.
+- Manual **Check for Updates** in **Settings → General** with an always-available **View Releases** browser fallback and session rate-limit cooldown.
+- Settings dialog scrolling fix, macOS packaging and install verification improvements, and `cookie` updated to `0.18.3` (CVE-2026-140014).
+
+For Windows verification history, the 0.1.0 build and smoke tests passed in native Windows CI, and 0.1.0 passed manual checks in Parallels and on a physical Windows PC. Windows Drive Health remains deferred. See [Windows setup and validation](docs/MILESTONE9.md).
 
 ## Privacy
 
@@ -38,7 +46,7 @@ Activity data is stored in a SQLite database on your device. Wrapped has no acco
 
 Choose what to collect during setup or in Settings. You can pause collection from the menu bar or system tray, exclude apps, and export your data as JSON or CSV or delete it from Settings.
 
-The only network request Wrapped can make is a manual update check when you press **Check for Updates** in **Settings → General**. That sends a single read-only HTTPS GET request to the official GitHub Releases API (`https://api.github.com/repos/Peaperfish/wrapped/releases/latest`) with a `Wrapped/<version>` user agent and standard GitHub API headers. No activity data, identifiers, or telemetry are sent, and Wrapped never checks automatically, downloads binaries, or installs updates. If an update is available, **View Release** opens the official `Peaperfish/wrapped` GitHub release page in your default browser.
+The only network request Wrapped can make is a manual update check when you press **Check for Updates** in **Settings → General**. That sends a single read-only HTTPS GET request to the official GitHub Releases API (`https://api.github.com/repos/Peaperfish/wrapped/releases/latest`) with a `Wrapped/<version>` user agent and standard GitHub API headers. No activity data, identifiers, or telemetry are sent, and Wrapped never checks automatically, downloads binaries, or installs updates. If GitHub rate-limits the API during a dashboard session, Wrapped respects the reset window and avoids extra requests. **View Releases** and **View Release** open validated official `Peaperfish/wrapped` GitHub release pages in your default browser.
 
 ## Roadmap
 

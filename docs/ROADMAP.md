@@ -1,9 +1,5 @@
 # Wrapped roadmap
 
-## 0.1.1 · Release documentation and startup fixes
-
-Document the 0.1.0 downloads, requirements, first launch, and platform support. Fix installation and startup issues that can be reproduced.
-
 ## 0.2.0 · Previous-period comparisons on Overview
 
 Add an optional comparison for **This week** and **This month**, using the previous calendar week or month as the baseline. Show the date ranges, active time, daily average, and the apps with the largest gains or losses in active time.
@@ -22,6 +18,21 @@ Add a previous-period comparison slide to weekly and monthly recaps. Reuse the O
 - Add Windows Drive Health when there is a practical approach that lets the collector keep running without administrator privileges.
 
 ## Project history
+
+### 0.1.1 · Branding, polish, and fixes
+
+Completed for Wrapped 0.1.1 ([release notes](release-notes/RELEASE_NOTES_0.1.1.md)):
+
+- [x] Release documentation for downloads, requirements, first launch, and platform support
+- [x] Official Wrapped branding, application icons, tray/menu bar marks, and `TRADEMARKS.md`
+- [x] macOS menu bar icon visibility setting and leftmost first-run positioning
+- [x] Kimi Code CLI token usage tracking in the AI usage collector
+- [x] Settings dialog scrolling fix
+- [x] Manual update checking in **Settings → General**, always-available **View Releases** browser fallback, and session rate-limit cooldown
+- [x] macOS bundle icon verification and Launch Services registration improvements in `scripts/macos/bundle.sh` and `scripts/macos/install.sh`
+- [x] Security update of `cookie` to `0.18.3` (CVE-2026-140014)
+
+### 0.1.0 · Initial release
 
 The original milestones through the first release, [Wrapped 0.1.0](https://github.com/Peaperfish/wrapped/releases/tag/v0.1.0).
 

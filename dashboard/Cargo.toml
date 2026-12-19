@@ -1,6 +1,6 @@
 [package]
 name = "wrapped-dashboard"
-version = "0.1.0"
+version = "0.1.1"
 description = "Wrapped dashboard: Tauri window over the stats engine (read-only, runs only while open)"
 edition.workspace = true
 license.workspace = true
