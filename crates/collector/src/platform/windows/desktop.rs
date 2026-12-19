@@ -26,8 +26,55 @@ enum Action {
     Tick,
     Menu,
     RestoreTray,
+    ThemeChanged,
     Dashboard,
     Quit,
+}
+
+const TRAY_LIGHT_16: &[u8] = include_bytes!("../../../assets/windows/tray-light-16.png");
+const TRAY_LIGHT_24: &[u8] = include_bytes!("../../../assets/windows/tray-light-24.png");
+const TRAY_LIGHT_32: &[u8] = include_bytes!("../../../assets/windows/tray-light-32.png");
+const TRAY_DARK_16: &[u8] = include_bytes!("../../../assets/windows/tray-dark-16.png");
+const TRAY_DARK_24: &[u8] = include_bytes!("../../../assets/windows/tray-dark-24.png");
+const TRAY_DARK_32: &[u8] = include_bytes!("../../../assets/windows/tray-dark-32.png");
+
+/// True when the Windows taskbar/system tray uses the light theme
+/// (`SystemUsesLightTheme == 1`), meaning a dark monochrome icon is needed.
+fn system_uses_light_theme() -> bool {
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("SystemUsesLightTheme"))
+        .is_ok_and(|v| v != 0)
+}
+
+fn tray_icon_bytes(light_taskbar: bool, icon_px: i32) -> &'static [u8] {
+    match (light_taskbar, icon_px) {
+        (true, ..=16) => TRAY_LIGHT_16,
+        (true, 17..=24) => TRAY_LIGHT_24,
+        (true, _) => TRAY_LIGHT_32,
+        (false, ..=16) => TRAY_DARK_16,
+        (false, 17..=24) => TRAY_DARK_24,
+        (false, _) => TRAY_DARK_32,
+    }
+}
+
+unsafe fn load_tray_icon(light_taskbar: bool) -> HICON {
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) }.max(16);
+    let bytes = tray_icon_bytes(light_taskbar, cx.max(cy));
+    // Windows accepts a PNG icon resource directly (Vista and later).
+    unsafe {
+        CreateIconFromResourceEx(
+            bytes.as_ptr(),
+            bytes.len() as u32,
+            1,
+            0x30000,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+    }
 }
 thread_local! {static QUEUE:RefCell<VecDeque<Action>>=const{RefCell::new(VecDeque::new())};}
 thread_local! {
@@ -212,6 +259,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             _ => {}
         },
+        WM_SETTINGCHANGE => queue(Action::ThemeChanged),
         TRAY => match lp as u32 {
             WM_RBUTTONUP => queue(Action::Menu),
             WM_LBUTTONUP => queue(Action::Dashboard),
@@ -330,17 +378,8 @@ pub fn run(
         if hook.is_null() || SetTimer(hwnd, 1, 60000, None) == 0 {
             return Err(std::io::Error::last_os_error());
         }
-        // Windows accepts a PNG icon resource directly (Vista and later).
-        let icon = include_bytes!("../../../../../dashboard/icons/32x32.png");
-        let own_icon = CreateIconFromResourceEx(
-            icon.as_ptr(),
-            icon.len() as u32,
-            1,
-            0x30000,
-            0,
-            0,
-            LR_DEFAULTSIZE,
-        );
+        let mut light_taskbar = system_uses_light_theme();
+        let mut own_icon = load_tray_icon(light_taskbar);
         let mut tray = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
@@ -381,7 +420,34 @@ pub fn run(
                 while let Some(a) = QUEUE.with_borrow_mut(|q| q.pop_front()) {
                     match a {
                         Action::RestoreTray => {
+                            let now_light = system_uses_light_theme();
+                            if now_light != light_taskbar {
+                                let next = load_tray_icon(now_light);
+                                if !next.is_null() {
+                                    if !own_icon.is_null() {
+                                        DestroyIcon(own_icon);
+                                    }
+                                    own_icon = next;
+                                    tray.hIcon = own_icon;
+                                    light_taskbar = now_light;
+                                }
+                            }
                             Shell_NotifyIconW(NIM_ADD, &tray);
+                        }
+                        Action::ThemeChanged => {
+                            let now_light = system_uses_light_theme();
+                            if now_light != light_taskbar {
+                                let next = load_tray_icon(now_light);
+                                if !next.is_null() {
+                                    tray.hIcon = next;
+                                    Shell_NotifyIconW(NIM_MODIFY, &tray);
+                                    if !own_icon.is_null() {
+                                        DestroyIcon(own_icon);
+                                    }
+                                    own_icon = next;
+                                    light_taskbar = now_light;
+                                }
+                            }
                         }
                         Action::Event(e) => {
                             match e {
@@ -557,4 +623,31 @@ pub fn run(
         DestroyWindow(hwnd);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_icon_selection_matches_taskbar_theme_and_dpi() {
+        const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+        for (light, px, expected) in [
+            (true, 16, TRAY_LIGHT_16),
+            (true, 20, TRAY_LIGHT_24),
+            (true, 24, TRAY_LIGHT_24),
+            (true, 32, TRAY_LIGHT_32),
+            (false, 16, TRAY_DARK_16),
+            (false, 20, TRAY_DARK_24),
+            (false, 24, TRAY_DARK_24),
+            (false, 32, TRAY_DARK_32),
+        ] {
+            let bytes = tray_icon_bytes(light, px);
+            assert!(bytes.starts_with(PNG_MAGIC));
+            assert_eq!(bytes, expected);
+        }
+        assert_ne!(TRAY_LIGHT_16, TRAY_DARK_16);
+        assert_ne!(TRAY_LIGHT_24, TRAY_DARK_24);
+        assert_ne!(TRAY_LIGHT_32, TRAY_DARK_32);
+    }
 }
