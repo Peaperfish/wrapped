@@ -1,10 +1,18 @@
 <script lang="ts">
   // General app preferences (macOS menu bar icon visibility) and manual
   // software update checks (macOS and Windows).
-  import { checkForUpdates, errorText, openReleaseUrl, sendCtl } from "../api";
+  import { errorText, openReleaseUrl, sendCtl } from "../api";
   import CtlNote from "../CtlNote.svelte";
   import Toggle from "../Toggle.svelte";
-  import type { Meta, UpdateCheckResult } from "../types";
+  import type { Meta } from "../types";
+  import {
+    LATEST_RELEASES_URL,
+    formatErrorFallbackMessage,
+    formatRateLimitMessage,
+    formatReleaseDate,
+    nextRateLimitDelayMs,
+  } from "./updateCheck";
+  import { updateSession } from "./updateSession.svelte";
 
   interface Props {
     meta: Meta;
@@ -17,10 +25,23 @@
   let busy = $state(false);
   let error = $state<unknown>(null);
 
-  let checking = $state(false);
-  let updateResult = $state<UpdateCheckResult | null>(null);
-  let openingRelease = $state(false);
+  let openingUrl = $state<string | null>(null);
   let openError = $state<string | null>(null);
+  let nowMs = $state(Date.now());
+
+  const rateLimitedNow = $derived(updateSession.isRateLimited(nowMs));
+  const checkDisabled = $derived(updateSession.checking || rateLimitedNow);
+
+  // Re-enable the Check for Updates button once a known rate-limit reset passes
+  // (UI state only; never polls or sends automatic requests).
+  $effect(() => {
+    const delay = nextRateLimitDelayMs(updateSession.rateLimitResetAtMs, nowMs);
+    if (delay === null) return;
+    const timer = setTimeout(() => {
+      nowMs = Date.now();
+    }, delay);
+    return () => clearTimeout(timer);
+  });
 
   async function setShowMenuBarIcon(value: boolean) {
     busy = true;
@@ -36,49 +57,24 @@
   }
 
   async function runUpdateCheck() {
-    if (checking) return;
-    checking = true;
+    nowMs = Date.now();
+    if (updateSession.checking || updateSession.isRateLimited(nowMs)) return;
     openError = null;
-    try {
-      updateResult = await checkForUpdates();
-    } catch (e) {
-      updateResult = { status: "error", message: errorText(e) };
-    } finally {
-      checking = false;
-    }
+    await updateSession.check();
+    nowMs = Date.now();
   }
 
   async function viewRelease(url: string) {
-    if (openingRelease) return;
-    openingRelease = true;
+    if (openingUrl !== null) return;
+    openingUrl = url;
     openError = null;
     try {
       await openReleaseUrl(url);
     } catch (e) {
       openError = errorText(e);
     } finally {
-      openingRelease = false;
+      openingUrl = null;
     }
-  }
-
-  function formatReleaseDate(iso: string | null): string | null {
-    if (!iso) return null;
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return null;
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  }
-
-  function formatResetHint(resetAtMs: number | null): string {
-    if (resetAtMs == null || resetAtMs <= Date.now()) {
-      return "Try again later.";
-    }
-    const d = new Date(resetAtMs);
-    if (Number.isNaN(d.getTime())) return "Try again later.";
-    const sameDay = d.toDateString() === new Date().toDateString();
-    const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return sameDay
-      ? `Try again after ${hm}.`
-      : `Try again after ${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}.`;
   }
 </script>
 
@@ -121,9 +117,14 @@
         Version <span class="num">{meta.version}</span> · Build <span class="num">{meta.build}</span>
       </p>
     </div>
-    <button disabled={checking} onclick={runUpdateCheck}>
-      {checking ? "Checking…" : "Check for Updates"}
-    </button>
+    <div class="actions">
+      <button disabled={checkDisabled} onclick={runUpdateCheck}>
+        {updateSession.checking ? "Checking…" : "Check for Updates"}
+      </button>
+      <button disabled={openingUrl !== null} onclick={() => viewRelease(LATEST_RELEASES_URL)}>
+        {openingUrl === LATEST_RELEASES_URL ? "Opening…" : "View Releases"}
+      </button>
+    </div>
   </div>
 
   <p class="muted small">
@@ -131,46 +132,48 @@
     Updates. No tracking data is sent, and Wrapped never downloads or installs updates automatically.
   </p>
 
-  {#if checking}
+  {#if updateSession.checking}
     <p class="status" role="status" aria-live="polite">Checking GitHub Releases for updates…</p>
-  {:else if updateResult?.status === "up_to_date"}
+  {:else if updateSession.result?.status === "up_to_date"}
     <p class="status ok" role="status" aria-live="polite">
-      <strong>Up to date.</strong> You are running Wrapped <span class="num">{updateResult.current_version}</span>.
+      <strong>Up to date.</strong> You are running Wrapped <span class="num">{updateSession.result.current_version}</span>.
     </p>
-  {:else if updateResult?.status === "update_available"}
-    {@const published = formatReleaseDate(updateResult.published_at)}
-    {@const releaseUrl = updateResult.release_url}
+  {:else if updateSession.result?.status === "update_available"}
+    {@const published = formatReleaseDate(updateSession.result.published_at)}
+    {@const releaseUrl = updateSession.result.release_url}
     <div class="status available" role="status" aria-live="polite">
       <div class="available-text">
-        <strong>Update available: version <span class="num">{updateResult.latest_version}</span></strong>
+        <strong>Update available: version <span class="num">{updateSession.result.latest_version}</span></strong>
         <p class="muted small">
-          You have <span class="num">{updateResult.current_version}</span> installed.{published
+          You have <span class="num">{updateSession.result.current_version}</span> installed.{published
             ? ` Released ${published}.`
             : ""}
         </p>
       </div>
       <button
         class="primary"
-        disabled={openingRelease}
+        disabled={openingUrl !== null}
         onclick={() => viewRelease(releaseUrl)}
       >
-        {openingRelease ? "Opening…" : "View Release"}
+        {openingUrl === releaseUrl ? "Opening…" : "View Release"}
       </button>
     </div>
-  {:else if updateResult?.status === "timeout"}
+  {:else if updateSession.result?.status === "timeout"}
     <p class="status warn" role="status" aria-live="polite">
-      The update check timed out. Check your connection and try again.
+      The update check timed out. Check your connection and try again, or use View Releases to check GitHub in your browser.
     </p>
-  {:else if updateResult?.status === "offline"}
+  {:else if updateSession.result?.status === "offline"}
     <p class="status warn" role="status" aria-live="polite">
-      Could not reach GitHub. Check your internet connection and try again.
+      Could not reach GitHub. Check your internet connection and try again, or use View Releases in your browser.
     </p>
-  {:else if updateResult?.status === "rate_limited"}
+  {:else if updateSession.result?.status === "rate_limited"}
     <p class="status warn" role="status" aria-live="polite">
-      GitHub API rate limit reached. {formatResetHint(updateResult.reset_at_ms)}
+      {formatRateLimitMessage(updateSession.result.reset_at_ms, nowMs)}
     </p>
-  {:else if updateResult?.status === "error"}
-    <p class="status err" role="status" aria-live="polite">{updateResult.message}</p>
+  {:else if updateSession.result?.status === "error"}
+    <p class="status err" role="status" aria-live="polite">
+      {formatErrorFallbackMessage(updateSession.result.message)}
+    </p>
   {/if}
 
   {#if openError}
@@ -216,6 +219,12 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .text p {
     margin: 2px 0 0;

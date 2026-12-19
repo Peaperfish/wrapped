@@ -6,6 +6,8 @@
 use std::cmp::Ordering;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -13,8 +15,9 @@ use std::time::Duration;
 use serde_json::json;
 use wrapped_dashboard::types::UpdateCheckResult;
 use wrapped_dashboard::update::{
-    REQUEST_TIMEOUT, ResponseHeaders, check_for_updates_with_client, compare_versions,
-    handle_release_response, parse_semver, validate_release_url,
+    LATEST_RELEASES_PAGE_URL, REQUEST_TIMEOUT, ResponseHeaders, UpdateSession,
+    check_for_updates_with_client, compare_versions, handle_release_response, parse_semver,
+    validate_release_url,
 };
 
 const OFFICIAL_RELEASE_URL: &str = "https://github.com/Peaperfish/wrapped/releases/tag/v0.2.0";
@@ -86,6 +89,14 @@ fn semver_comparison_uses_precedence_not_lexicographic_order() {
 #[test]
 fn release_url_validation_allows_only_official_github_releases_pages() {
     assert_eq!(
+        LATEST_RELEASES_PAGE_URL,
+        "https://github.com/Peaperfish/wrapped/releases/latest"
+    );
+    assert_eq!(
+        validate_release_url(LATEST_RELEASES_PAGE_URL).unwrap(),
+        LATEST_RELEASES_PAGE_URL
+    );
+    assert_eq!(
         validate_release_url(OFFICIAL_RELEASE_URL).unwrap(),
         OFFICIAL_RELEASE_URL
     );
@@ -99,13 +110,16 @@ fn release_url_validation_allows_only_official_github_releases_pages() {
 
     let rejected = [
         "",
+        "http://github.com/Peaperfish/wrapped/releases/latest",
         "http://github.com/Peaperfish/wrapped/releases/tag/v0.2.0",
         "https://github.com/other/wrapped/releases/tag/v0.2.0",
+        "https://github.com/Peaperfish/other/releases/latest",
         "https://github.com/Peaperfish/other/releases/tag/v0.2.0",
         "https://github.com/Peaperfish/wrapped/issues/1",
         "https://github.com.evil.example/Peaperfish/wrapped/releases/tag/v0.2.0",
         "https://github.com:8443/Peaperfish/wrapped/releases/tag/v0.2.0",
         "https://user@github.com/Peaperfish/wrapped/releases/tag/v0.2.0",
+        "https://github.com/Peaperfish/wrapped/releases/latest?ref=test",
         "https://github.com/Peaperfish/wrapped/releases/tag/v0.2.0?download=1",
         "https://github.com/Peaperfish/wrapped/releases/tag/v0.2.0#section",
         "https://github.com/Peaperfish/wrapped/releases/../../other/repo",
@@ -193,6 +207,19 @@ fn response_handler_detects_github_rate_limits() {
     assert_eq!(
         handle_release_response("0.1.0", 429, &ResponseHeaders::default(), b"", 1_000_000),
         UpdateCheckResult::RateLimited { reset_at_ms: None }
+    );
+
+    // HTTP-date Retry-After header (RFC 7231 / RFC 2822).
+    let http_date_headers = ResponseHeaders {
+        rate_limit_remaining: None,
+        rate_limit_reset: None,
+        retry_after: Some("Sat, 19 Dec 2026 10:30:00 GMT".to_string()),
+    };
+    assert_eq!(
+        handle_release_response("0.1.0", 429, &http_date_headers, b"{}", 1_700_000_000_000),
+        UpdateCheckResult::RateLimited {
+            reset_at_ms: Some(1_797_676_200_000),
+        }
     );
 }
 
@@ -348,5 +375,129 @@ fn http_transport_classifies_timeout_offline_and_rate_limit() {
             }
         ));
         server.join().unwrap();
+    }
+}
+
+#[test]
+fn session_blocks_repeated_requests_before_rate_limit_reset_and_allows_after() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = Arc::clone(&hits);
+
+    let ok_body = serde_json::to_string(&json!({
+        "tag_name": "v0.2.0",
+        "name": "Wrapped 0.2.0",
+        "html_url": OFFICIAL_RELEASE_URL,
+        "published_at": "2026-12-18T12:00:00Z"
+    }))
+    .unwrap();
+
+    let server = thread::spawn(move || {
+        // Expect exactly 2 HTTP requests: the initial 403 rate limit and the retry at/after reset.
+        for i in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            server_hits.fetch_add(1, AtomicOrdering::SeqCst);
+            let reply = if i == 0 {
+                "HTTP/1.1 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1700000060\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ok_body}",
+                    ok_body.len()
+                )
+            };
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+
+    let session = UpdateSession::new();
+    let client = test_client(REQUEST_TIMEOUT);
+    let url = format!("http://{addr}/repos/Peaperfish/wrapped/releases/latest");
+    let t0 = 1_700_000_000_000;
+    let reset_ms = 1_700_000_060_000;
+
+    // 1. First request hits server and records the known reset timestamp.
+    let first =
+        tauri::async_runtime::block_on(session.check_with_client_at(&client, &url, "0.1.0", t0));
+    assert_eq!(
+        first,
+        UpdateCheckResult::RateLimited {
+            reset_at_ms: Some(reset_ms)
+        }
+    );
+    assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+    assert_eq!(session.active_rate_limit_reset(t0 + 1_000), Some(reset_ms));
+
+    // 2. Repeated request before reset returns RateLimited without hitting the server.
+    let second = tauri::async_runtime::block_on(session.check_with_client_at(
+        &client,
+        &url,
+        "0.1.0",
+        reset_ms - 1,
+    ));
+    assert_eq!(
+        second,
+        UpdateCheckResult::RateLimited {
+            reset_at_ms: Some(reset_ms)
+        }
+    );
+    assert_eq!(hits.load(AtomicOrdering::SeqCst), 1);
+
+    // 3. Request at/after reset hits the server, succeeds, and clears the cooldown.
+    let third = tauri::async_runtime::block_on(
+        session.check_with_client_at(&client, &url, "0.1.0", reset_ms),
+    );
+    assert_eq!(
+        third,
+        UpdateCheckResult::UpdateAvailable {
+            current_version: "0.1.0".to_string(),
+            latest_version: "0.2.0".to_string(),
+            release_url: OFFICIAL_RELEASE_URL.to_string(),
+            release_name: Some("Wrapped 0.2.0".to_string()),
+            published_at: Some("2026-12-18T12:00:00Z".to_string()),
+        }
+    );
+    assert_eq!(hits.load(AtomicOrdering::SeqCst), 2);
+    assert_eq!(session.active_rate_limit_reset(reset_ms), None);
+
+    server.join().unwrap();
+}
+
+#[test]
+fn session_does_not_block_on_unknown_or_past_reset_or_other_failures() {
+    let session = UpdateSession::new();
+    let now = 1_700_000_000_000;
+
+    session.record_result(&UpdateCheckResult::RateLimited { reset_at_ms: None }, now);
+    assert_eq!(session.active_rate_limit_reset(now), None);
+
+    session.record_result(
+        &UpdateCheckResult::RateLimited {
+            reset_at_ms: Some(now),
+        },
+        now,
+    );
+    assert_eq!(session.active_rate_limit_reset(now), None);
+
+    session.record_result(
+        &UpdateCheckResult::RateLimited {
+            reset_at_ms: Some(now - 5_000),
+        },
+        now,
+    );
+    assert_eq!(session.active_rate_limit_reset(now), None);
+
+    for non_success in [
+        UpdateCheckResult::Timeout,
+        UpdateCheckResult::Offline,
+        UpdateCheckResult::Error {
+            message: "GitHub returned HTTP 500 while checking for updates.".to_string(),
+        },
+    ] {
+        assert!(!matches!(non_success, UpdateCheckResult::UpToDate { .. }));
+        session.record_result(&non_success, now);
+        assert_eq!(session.active_rate_limit_reset(now), None);
     }
 }

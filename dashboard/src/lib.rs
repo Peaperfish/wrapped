@@ -48,6 +48,8 @@ struct AppState {
     now: std::sync::Mutex<Option<wrapped_core::now::NowSampler>>,
     /// `--recap <id>`: open this recap once the page asks.
     start_recap: std::sync::Mutex<Option<String>>,
+    /// Session-scoped state for manual update checks (rate-limit cooldown).
+    update_session: update::UpdateSession,
 }
 
 impl AppState {
@@ -411,12 +413,17 @@ fn debug_log(state: State<'_, AppState>, msg: String) {
     state.log(&msg.chars().take(300).collect::<String>());
 }
 
-/// Manually check the official Peaperfish/wrapped GitHub Releases API once.
+/// Manually check the official Peaperfish/wrapped GitHub Releases API once,
+/// respecting any known GitHub rate-limit reset time for this dashboard session.
 #[tauri::command]
 async fn check_for_updates(app: tauri::AppHandle) -> types::UpdateCheckResult {
     let t = Instant::now();
-    let result = update::check_for_updates(env!("CARGO_PKG_VERSION")).await;
-    app.state::<AppState>().log(&format!(
+    let state = app.state::<AppState>();
+    let result = state
+        .update_session
+        .check_for_updates(env!("CARGO_PKG_VERSION"))
+        .await;
+    state.log(&format!(
         "check_for_updates: {:.2} ms",
         t.elapsed().as_secs_f64() * 1e3
     ));
@@ -532,6 +539,7 @@ pub fn main() -> i32 {
         shown: AtomicBool::new(false),
         now: std::sync::Mutex::new(None),
         start_recap: std::sync::Mutex::new(start_recap),
+        update_session: update::UpdateSession::new(),
     };
     state.log(&format!(
         "start, database {}",
