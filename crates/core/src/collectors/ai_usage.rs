@@ -41,8 +41,8 @@ impl Collector for AiUsage {
             name: NAME,
             title: "AI usage",
             description: "Token counts, model, time, session id and project folder name from the \
-                          local logs of AI coding tools (Claude Code, Codex, Gemini CLI, Google \
-                          Antigravity, GitHub Copilot CLI, Cursor CLI, opencode). Never prompts, \
+                          local logs of AI coding tools (Claude Code, Codex, Kimi Code CLI, Gemini CLI, \
+                          Google Antigravity, GitHub Copilot CLI, Cursor CLI, opencode). Never prompts, \
                           responses or file contents.",
             permissions: "None (reads the tools' own log folders)",
             cost: "A scan at start and once a day at background priority; later scans read only \
