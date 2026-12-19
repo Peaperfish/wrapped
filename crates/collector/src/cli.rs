@@ -70,6 +70,7 @@ SETTINGS (values are JSON; a bare word is taken as a string)
   photos.folders                      '[\"~/Pictures\"]'
   photos.extensions                   '[\"jpg\",\"jpeg\",\"heic\",\"heif\",\"arw\",\"dng\"]'
   recaps.notify.week|month|year       true | false   (recap notifications; default false)
+  menu_bar.show_icon                  true | false   (show the macOS menu bar icon; default true)
 
 ENVIRONMENT
   WRAPPED_DEBUG=1   same as --debug: log every system event, tick gap and flush to stderr

@@ -48,6 +48,17 @@ fn meta_carries_collector_info_and_settings() {
     assert_eq!(m.settings.exclude_apps, ["com.example.a"]);
     assert_eq!(m.settings.pause, "indefinite");
     assert!(m.settings.pause_until_ms.is_none());
+    assert!(m.settings.show_menu_bar_icon);
+    {
+        let store = Store::open(&db).unwrap();
+        store.set_setting("menu_bar.show_icon", "false").unwrap();
+    }
+    assert!(
+        !data::meta(Some(&db), d("2026-03-11"))
+            .unwrap()
+            .settings
+            .show_menu_bar_icon
+    );
     let git = m.collectors.iter().find(|c| c.name == "git").unwrap();
     assert!(!git.default_on && !git.description.is_empty() && !git.permissions.is_empty());
 }

@@ -29,4 +29,4 @@ notify_week: boolean, notify_month: boolean, notify_year: boolean,
  * `"not_determined"`, `"unavailable"` (not inside Wrapped.app), or
  * `"unknown"` (never asked).
  */
-notify_permission: string, };
+notify_permission: string, show_menu_bar_icon: boolean, };

@@ -16,6 +16,7 @@
 //! | `appearance.theme`                   | `"system"`, `"light"` or `"dark"`        | `"system"` |
 //! | `appearance.accent`                  | `"green"`, `"blue"`, `"purple"`, `"orange"` or `"pink"` | `"green"` |
 //! | `recaps.notify.week` / `.month` / `.year` | `true` / `false`: notify when that recap is ready | `false` |
+//! | `menu_bar.show_icon`                 | `true` / `false`: show the macOS menu bar icon | `true` |
 //! | `onboarding.done`                    | `true` / `false`, or `null` = not decided yet (see `Engine::begin_onboarding`) | `null` |
 //!
 //! Keys starting with `internal.` are bookkeeping owned by the store and are
@@ -44,6 +45,7 @@ pub const KEY_ACCENT: &str = "appearance.accent";
 pub const KEY_NOTIFY_WEEK: &str = "recaps.notify.week";
 pub const KEY_NOTIFY_MONTH: &str = "recaps.notify.month";
 pub const KEY_NOTIFY_YEAR: &str = "recaps.notify.year";
+pub const KEY_SHOW_MENU_BAR_ICON: &str = "menu_bar.show_icon";
 pub const THEMES: &[&str] = &["system", "light", "dark"];
 pub const ACCENTS: &[&str] = &["green", "blue", "purple", "orange", "pink"];
 pub const DEFAULT_PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "heic", "heif", "arw", "dng"];
@@ -164,6 +166,8 @@ pub struct Settings {
     pub notify_week: bool,
     pub notify_month: bool,
     pub notify_year: bool,
+    /// Show the macOS menu bar status icon (Windows keeps its system tray icon).
+    pub show_menu_bar_icon: bool,
 }
 
 impl Default for Settings {
@@ -189,6 +193,7 @@ impl Default for Settings {
             notify_week: false,
             notify_month: false,
             notify_year: false,
+            show_menu_bar_icon: true,
         }
     }
 }
@@ -270,6 +275,11 @@ impl Settings {
                     _ => self.notify_year = on,
                 }
             }
+            KEY_SHOW_MENU_BAR_ICON => {
+                self.show_menu_bar_icon = v
+                    .as_bool()
+                    .ok_or_else(|| SettingsError::invalid(key, "expected true or false"))?;
+            }
             KEY_ONBOARDING_DONE => {
                 self.onboarding_done = if v.is_null() {
                     None
@@ -332,6 +342,7 @@ impl Settings {
             KEY_NOTIFY_WEEK => json!(self.notify_week),
             KEY_NOTIFY_MONTH => json!(self.notify_month),
             KEY_NOTIFY_YEAR => json!(self.notify_year),
+            KEY_SHOW_MENU_BAR_ICON => json!(self.show_menu_bar_icon),
             KEY_ONBOARDING_DONE => json!(self.onboarding_done),
             KEY_AI_SOURCES => Value::Array(self.ai_sources.iter().map(AiSource::to_json).collect()),
             _ => {
@@ -368,6 +379,7 @@ impl Settings {
             KEY_NOTIFY_WEEK,
             KEY_NOTIFY_MONTH,
             KEY_NOTIFY_YEAR,
+            KEY_SHOW_MENU_BAR_ICON,
         ]
         .iter()
         .map(|k| (k.to_string(), self.get_json(k).expect("known key")))
@@ -573,6 +585,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.idle_threshold_secs, 180);
         assert_eq!(s.active_without_input_timeout_secs, 1800);
+        assert!(s.show_menu_bar_icon);
         assert!(s.collector_enabled("app_usage", true));
         assert!(!s.collector_enabled("git", false));
     }
@@ -589,11 +602,13 @@ mod tests {
         s.apply("pause", "indefinite").unwrap();
         s.apply("appearance.theme", "dark").unwrap();
         s.apply("appearance.accent", "\"purple\"").unwrap();
+        s.apply("menu_bar.show_icon", "false").unwrap();
         let rows = s.to_rows();
         let (back, skipped) =
             Settings::from_rows(rows.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         assert!(skipped.is_empty());
         assert_eq!(back, s);
+        assert!(!back.show_menu_bar_icon);
         assert!(back.is_excluded("com.example.secret"));
         assert!(back.is_active_without_input("com.apple.Preview"));
         assert!(!back.collector_enabled("active_idle", true));
@@ -609,6 +624,9 @@ mod tests {
         assert!(s.apply("pause", "sometimes").is_err());
         assert!(s.apply("appearance.theme", "\"sepia\"").is_err());
         assert!(s.apply("appearance.accent", "3").is_err());
+        assert!(s.apply("menu_bar.show_icon", "\"yes\"").is_err());
+        assert!(s.apply("menu_bar.show_icon", "1").is_err());
+        assert!(s.apply("menu_bar.show_icon", "null").is_err());
         assert_eq!(s, Settings::default());
     }
 

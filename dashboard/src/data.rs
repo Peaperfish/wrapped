@@ -153,6 +153,7 @@ pub fn meta(db: Option<&Path>, today: NaiveDate) -> Result<Meta> {
                     .flatten()
             })
             .unwrap_or_else(|| "unknown".to_string()),
+        show_menu_bar_icon: settings.show_menu_bar_icon,
     };
     let ai = ai_meta(opened.as_ref().map(|(s, _)| s), &settings);
     let drive_health = if enabled.contains(&collectors::drive_health::NAME) {
