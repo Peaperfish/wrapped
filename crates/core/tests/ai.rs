@@ -574,6 +574,112 @@ fn antigravity_without_a_usable_database_stays_unknown() {
     assert_eq!(model, "unknown");
 }
 
+// ---------- Kimi Code CLI ----------
+
+fn kimi_usage(
+    agent: &str,
+    model: &str,
+    time_ms: i64,
+    scope: &str,
+    u: (u64, u64, u64, u64),
+) -> String {
+    format!(
+        r#"{{"type":"usage.record","agentId":"{agent}","model":"{model}","usage":{{"inputOther":{},"output":{},"inputCacheRead":{},"inputCacheCreation":{}}},"usageScope":"{scope}","time":{time_ms}}}"#,
+        u.0, u.1, u.2, u.3
+    ) + "\n"
+}
+
+#[test]
+fn kimi_imports_old_sessions_and_deduplicates_repeats_resumes_and_rescans() {
+    let tmp = Tmp::new("kimi");
+    let root = tmp.home().join(".kimi-code");
+    let wire = |session: &str, agent: &str| {
+        root.join("sessions")
+            .join("wd_proj_0123456789ab")
+            .join(format!("session_{session}"))
+            .join("agents")
+            .join(agent)
+            .join("wire.jsonl")
+    };
+    let index = |session: &str| {
+        format!(
+            "{{\"sessionId\":\"session_{session}\",\"sessionDir\":\"SECRET-PATH\",\"workDir\":\"/Users/x/code/kproj\"}}\n"
+        )
+    };
+    write(
+        &root.join("session_index.jsonl"),
+        &format!("{}{}", index("old"), index("copy")),
+    );
+    let t1 = ai::parse_ts_ms("2026-10-01T10:00:00.000Z").unwrap();
+    let t2 = t1 + 1_000;
+    let t3 = t1 + 2_000;
+    let t4 = t1 + 3_000;
+    let m1 = kimi_usage("main", "model-a", t1, "turn", (10, 5, 100, 20));
+    let m2 = kimi_usage("main", "model-a", t2, "turn", (1, 2, 3, 4));
+    let m3 = kimi_usage("agent-0", "model-b", t3, "turn", (7, 8, 9, 10));
+    let m4 = kimi_usage("main", "model-a", t4, "session", (4, 4, 0, 0));
+    let old_main = wire("old", "main");
+    write(
+        &old_main,
+        &format!(
+            "{{\"type\":\"turn.prompt\",\"input\":[{{\"text\":\"SECRET-PROMPT\",\"path\":\"/Users/x/private\"}}]}}\n\
+             {{\"type\":\"context.append_loop_event\",\"event\":{{\"type\":\"step.end\",\"usage\":{{\"inputOther\":999,\"output\":999,\"inputCacheRead\":999,\"inputCacheCreation\":999}}}}}}\n\
+             {m1}{m1}{m2}"
+        ),
+    );
+    write(&wire("old", "agent-0"), &m3);
+    // A copied or forked session replays m1; its own new request is m4.
+    write(&wire("copy", "main"), &format!("{m1}{m4}"));
+
+    let c = clock();
+    let mut e = engine(&c, tmp.env(), None);
+    scan(&mut e);
+    assert_eq!(totals(&e), t(22, 19, 112, 34, 4));
+    let (project, oldest): (String, i64) = e
+        .store()
+        .conn()
+        .query_row("SELECT project, min(hour_ms) FROM ai_usage", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((project.as_str(), oldest), ("kproj", t1));
+    assert_clean(&e);
+
+    let again = scan(&mut e);
+    assert_eq!(again["files_unchanged"], 3);
+    assert_eq!(totals(&e), t(22, 19, 112, 34, 4));
+
+    // Resuming appends to the old file. Only the two new lines are read; the
+    // repeated old event is dropped and m5 is counted once.
+    let m5 = kimi_usage("main", "model-a", t4 + 1_000, "turn", (2, 3, 4, 5));
+    append(&old_main, &format!("{m1}{m5}"));
+    let grown = scan(&mut e);
+    assert_eq!(grown["lines"], 2);
+    assert_eq!(totals(&e), t(24, 22, 116, 39, 5));
+    assert_eq!(count(&e, "ai_seen"), 5);
+    scan(&mut e);
+    assert_eq!(totals(&e), t(24, 22, 116, 39, 5));
+    assert_clean(&e);
+}
+
+#[test]
+fn kimi_code_home_replaces_the_default_data_root() {
+    let tmp = Tmp::new("kimi-home");
+    let custom = tmp.0.join("custom-kimi");
+    std::fs::create_dir_all(&custom).unwrap();
+    let env = Env::from_map(tmp.home(), &[("KIMI_CODE_HOME", custom.to_str().unwrap())]);
+    assert_eq!(
+        ai::adapter("kimi").unwrap().default_roots(&env),
+        vec![custom.clone()]
+    );
+    let found = ai::prepare_sources(&Settings::default(), &ScanHooks::default(), &env).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].tool.as_str(), found[0].path.as_str()),
+        ("kimi", custom.to_str().unwrap())
+    );
+}
+
 // ---------- sources: never forgotten, moved, detected ----------
 
 #[test]
@@ -1050,7 +1156,7 @@ fn tool_registry_matches_the_adapters() {
         .filter(|t| t.tested)
         .map(|t| t.id)
         .collect();
-    assert_eq!(tested, ["claude", "codex", "antigravity"]);
+    assert_eq!(tested, ["claude", "codex", "kimi", "antigravity"]);
     assert!(!ai::tool("cursor").unwrap().tokens);
     let _ = AiSource {
         id: String::new(),

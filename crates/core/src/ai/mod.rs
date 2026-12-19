@@ -31,6 +31,7 @@ pub mod codex;
 pub mod copilot;
 pub mod cursor;
 pub mod gemini;
+pub mod kimi;
 pub mod lines;
 pub mod opencode;
 pub mod proto;
@@ -75,6 +76,7 @@ pub struct ToolInfo {
 pub const TOOLS: &[ToolInfo] = &[
     claude::INFO,
     codex::INFO,
+    kimi::INFO,
     gemini::INFO,
     antigravity::INFO,
     copilot::INFO,
@@ -98,10 +100,11 @@ pub trait Adapter: Sync {
     fn scan(&self, root: &Path, cx: &mut ScanCx<'_>);
 }
 
-fn adapters() -> [&'static dyn Adapter; 7] {
+fn adapters() -> [&'static dyn Adapter; 8] {
     [
         &claude::Claude,
         &codex::Codex,
+        &kimi::Kimi,
         &gemini::Gemini,
         &antigravity::Antigravity,
         &copilot::Copilot,

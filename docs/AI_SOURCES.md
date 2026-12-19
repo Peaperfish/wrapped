@@ -11,7 +11,9 @@ printed or stored. Tools not installed: official docs first, then well-known
 third-party parsers where the docs say nothing. Those adapters were initially
 marked **untested** here and in code.
 
-Codex CLI was subsequently tested against real logs on Brian’s Mac.
+Codex CLI was subsequently tested against real logs on Brian’s Mac. Kimi Code
+CLI 2.10.1 was checked against local logs and the matching upstream source on
+2026-12-19.
 
 Field names below are the on-disk names. "Normalised" means what Wrapped
 stores: `input` = uncached input, `output` (incl. reasoning / thinking),
@@ -26,11 +28,13 @@ stores: `input` = uncached input, `output` (incl. reasoning / thinking),
 | GitHub Copilot CLI | folder only: `~/.copilot` has `config.json` and 8 process logs, no sessions | uncertain (see below) | untested |
 | Gemini CLI | no (`~/.gemini` exists but holds only Antigravity) | yes, per message | untested |
 | Codex CLI | **yes** | yes, cumulative per session | tested |
+| Kimi Code CLI | **yes**: 5 sessions, 100 usage events | yes, per request | tested |
 | Cursor CLI (`cursor-agent`) | no | **no** (sessions, time and model only) | untested |
 | opencode | no | yes, per message | untested |
 
 Env vars checked on this Mac: none of `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`COPILOT_HOME`, `GEMINI_CLI_HOME`, `XDG_DATA_HOME`, `OPENCODE_DATA_DIR` is set.
+`KIMI_CODE_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`, `XDG_DATA_HOME`,
+`OPENCODE_DATA_DIR` is set.
 
 ## Claude Code (tested)
 
@@ -189,6 +193,33 @@ Env vars checked on this Mac: none of `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
   `(session id, cumulative total_tokens)`, so a resumed / forked session that
   replays earlier history does not count it again.
 
+## Kimi Code CLI (tested)
+
+- **Location.** `$KIMI_CODE_HOME/sessions/<workspace>/<session>/agents/<agent>/wire.jsonl`,
+  default `~/.kimi-code` (Windows `%USERPROFILE%\.kimi-code`). Both `main` and
+  subagent logs are read. `session_index.jsonl` maps `sessionId` to `workDir`;
+  only the project folder name is retained.
+- **Format and fields.** Append-only JSONL. `type == "usage.record"` records
+  one model request with `time` (Unix ms), `agentId`, `model`, `usageScope`
+  (`turn`, `session` or `prediction`) and `usage { inputOther, output,
+  inputCacheRead, inputCacheCreation }`. These are per-request counts, not
+  cumulative totals. Normalised directly: input = `inputOther` (already
+  excludes cache), output = `output`, cache read = `inputCacheRead`, cache
+  write = `inputCacheCreation`. `step.end` also carries usage and is ignored:
+  it repeats the request counted by `usage.record`.
+- **`/usage` comparison.** Upstream 2.10.1 rebuilds session usage by summing
+  every `usage.record` by model. Its displayed input is `inputOther +
+  inputCacheRead + inputCacheCreation`; Wrapped shows the three separately, so
+  Wrapped's input + cache read + cache write equals Kimi's input and the output
+  totals are directly comparable. Kimi's plan quota and context-window fields
+  are server/current-context data, not totals derivable from these events.
+- **Dedupe.** Usage records have no request id. The key is agent id, timestamp,
+  model, scope and all four token counts, globally across files. Identical
+  repeated lines and history copied into a fork count once; distinct requests
+  at the same timestamp with different counts remain distinct. JSONL reads
+  resume at the saved complete-line offset when an old session grows.
+- **Retention.** No automatic session cleanup is documented.
+
 ## Cursor CLI `cursor-agent` (untested)
 
 - **Location.** `~/.cursor/chats/<workspace hash>/<chat id>/store.db`
@@ -244,6 +275,8 @@ Env vars checked on this Mac: none of `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 - Claude Code `.claude` directory: https://code.claude.com/docs/en/claude-directory
 - Claude Code 30-day cleanup reports: https://github.com/anthropics/claude-code/issues/62272, https://brycewatson.com/blog/28-claude-code-deletes-old-logs
 - Codex rollout format: https://lin-guanguo.github.io/llm-memory-research/agent-cli/codex-session-files/, https://codex.danielvaughan.com/2026/03/30/codex-cli-session-analytics-jsonl-rollout, ccusage Codex guide https://baa0580d-ccusage-guide.ryoppippi.workers.dev/guide/codex/
+- Kimi Code data locations and environment variables: https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/data-locations.html, https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars.html
+- Kimi Code upstream usage records and `/usage` aggregation (2.10.1): https://github.com/MoonshotAI/kimi-code/blob/c07c0d822f89b96b9ae8176c7f568d7094820e2d/packages/agent-core-v2/src/features/usage/session/usageAgentModel.ts, https://github.com/MoonshotAI/kimi-code/blob/c07c0d822f89b96b9ae8176c7f568d7094820e2d/apps/kimi-code/src/tui/components/messages/usage-panel.ts
 - Gemini CLI sessions: https://geminicli.com/docs/cli/session-management/, https://lin-guanguo.github.io/llm-memory-research/agent-cli/gemini-session-file-schema/, https://www.mintlify.com/google-gemini/gemini-cli/cli/sessions
 - Antigravity CLI: https://www.antigravity.google/docs/cli/conversations, https://antigravity.google/docs/settings?app=cli, https://dev.to/iromin/antigravity-cli-tutorial-series-part-2-conversations-conversations-and-conversations-j39
 - Copilot CLI config dir: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference, SDK usage events: https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing, ledger report: https://github.com/github/copilot-cli/issues/4351

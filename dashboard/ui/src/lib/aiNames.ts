@@ -3,6 +3,7 @@
 export const AI_TOOLS: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  kimi: "Kimi Code",
   copilot: "Copilot CLI",
   antigravity: "Antigravity",
   gemini: "Gemini CLI",

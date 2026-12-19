@@ -77,7 +77,7 @@ fn meta_lists_every_ai_tool_and_the_configured_sources() {
         .unwrap();
     drop(store);
     let m = data::meta(Some(&db), d("2026-03-11")).unwrap();
-    assert_eq!(m.ai.tools.len(), 7);
+    assert_eq!(m.ai.tools.len(), 8);
     assert!(m.ai.tools.iter().all(|t| !t.title.is_empty()));
     let s = &m.ai.sources[0];
     assert_eq!((s.id.as_str(), s.tool.as_str()), ("abc", "codex"));
