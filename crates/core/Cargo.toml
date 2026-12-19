@@ -1,6 +1,6 @@
 [package]
 name = "wrapped-core"
-version = "0.1.0"
+version = "0.1.1"
 description = "Wrapped core: collector plugin system, session state machines, storage and daily rollups (no platform code)"
 edition.workspace = true
 license.workspace = true
