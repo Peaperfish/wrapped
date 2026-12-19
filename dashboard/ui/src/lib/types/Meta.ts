@@ -10,6 +10,10 @@ import type { SettingsMeta } from "./SettingsMeta";
  */
 export type Meta = { 
 /**
+ * Installed application version (`CARGO_PKG_VERSION`, semantic version).
+ */
+version: string, 
+/**
  * Build id of this dashboard (short git hash, `-dirty` when uncommitted).
  */
 build: string, db_path: string, 
