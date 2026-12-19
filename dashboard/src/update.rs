@@ -3,13 +3,17 @@
 //! * Runs only when the user presses "Check for Updates" in Settings → General.
 //! * Sends a single read-only GET request to the official Peaperfish/wrapped
 //!   latest-release endpoint with no tracking data, cookies, or telemetry.
+//! * Respects known GitHub rate-limit reset timestamps during the current
+//!   dashboard session so repeated checks before the reset do not send extra
+//!   requests.
 //! * Compares versions using SemVer 2.0.0 precedence (`semver::Version::cmp_precedence`).
-//! * Never downloads or installs binaries; "View Release" opens a validated
-//!   official GitHub release page in the user's default browser.
+//! * Never downloads or installs binaries; "View Releases" and "View Release"
+//!   open validated official GitHub release pages in the user's default browser.
 
 use std::cmp::Ordering;
 use std::error::Error as StdError;
 use std::io::ErrorKind;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
@@ -21,6 +25,9 @@ use crate::types::UpdateCheckResult;
 /// Official GitHub Releases API endpoint for Wrapped.
 pub const LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Peaperfish/wrapped/releases/latest";
+
+/// Official GitHub Releases page opened by the always-available "View Releases" action.
+pub const LATEST_RELEASES_PAGE_URL: &str = "https://github.com/Peaperfish/wrapped/releases/latest";
 
 const GITHUB_HOST: &str = "github.com";
 const GITHUB_OWNER: &str = "Peaperfish";
@@ -147,11 +154,19 @@ pub fn validate_release_url(raw: &str) -> Result<String, String> {
 }
 
 fn parse_rate_limit_reset_ms(headers: &ResponseHeaders, now_ms: i64) -> Option<i64> {
-    if let Some(retry_after) = headers.retry_after.as_deref()
-        && let Ok(secs) = retry_after.trim().parse::<i64>()
-        && secs >= 0
-    {
-        return secs.checked_mul(1000).and_then(|ms| now_ms.checked_add(ms));
+    if let Some(retry_after) = headers.retry_after.as_deref() {
+        let trimmed = retry_after.trim();
+        if let Ok(secs) = trimmed.parse::<i64>()
+            && secs >= 0
+        {
+            return secs.checked_mul(1000).and_then(|ms| now_ms.checked_add(ms));
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
+            let ms = dt.timestamp_millis();
+            if ms > 0 {
+                return Some(ms);
+            }
+        }
     }
     if let Some(reset) = headers.rate_limit_reset.as_deref()
         && let Ok(epoch_secs) = reset.trim().parse::<i64>()
@@ -328,6 +343,95 @@ fn build_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Could not initialize the HTTP client: {e}"))
 }
 
+/// Session-scoped state for manual update checks within one dashboard run.
+///
+/// Tracks a known GitHub rate-limit reset timestamp so repeated manual checks
+/// before the reset do not send additional HTTP requests. Never persisted across
+/// sessions and never triggers automatic polling.
+#[derive(Debug, Default)]
+pub struct UpdateSession {
+    rate_limit_reset_at_ms: Mutex<Option<i64>>,
+}
+
+impl UpdateSession {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Return the active rate-limit reset timestamp (UTC ms) if it is still in
+    /// the future, clearing any expired timestamp.
+    pub fn active_rate_limit_reset(&self, now_ms: i64) -> Option<i64> {
+        let mut guard = self
+            .rate_limit_reset_at_ms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match *guard {
+            Some(reset) if now_ms < reset => Some(reset),
+            Some(_) => {
+                *guard = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// Record the outcome of an update check at `now_ms`.
+    pub fn record_result(&self, result: &UpdateCheckResult, now_ms: i64) {
+        let mut guard = self
+            .rate_limit_reset_at_ms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match result {
+            UpdateCheckResult::RateLimited {
+                reset_at_ms: Some(reset),
+            } if *reset > now_ms => {
+                *guard = Some(*reset);
+            }
+            UpdateCheckResult::UpToDate { .. } | UpdateCheckResult::UpdateAvailable { .. } => {
+                *guard = None;
+            }
+            _ => {
+                if guard.is_some_and(|reset| now_ms >= reset) {
+                    *guard = None;
+                }
+            }
+        }
+    }
+
+    /// Query the official GitHub Releases API once unless a known rate-limit
+    /// reset timestamp from this session has not yet elapsed.
+    pub async fn check_for_updates(&self, current_version: &str) -> UpdateCheckResult {
+        if let Some(reset_at_ms) = self.active_rate_limit_reset(now_utc_ms()) {
+            return UpdateCheckResult::RateLimited {
+                reset_at_ms: Some(reset_at_ms),
+            };
+        }
+        let result = check_for_updates(current_version).await;
+        self.record_result(&result, now_utc_ms());
+        result
+    }
+
+    /// Execute an update check against `url` using `client` with session-level
+    /// rate-limit enforcement against a supplied clock (`now_ms`).
+    pub async fn check_with_client_at(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+        current_version: &str,
+        now_ms: i64,
+    ) -> UpdateCheckResult {
+        if let Some(reset_at_ms) = self.active_rate_limit_reset(now_ms) {
+            return UpdateCheckResult::RateLimited {
+                reset_at_ms: Some(reset_at_ms),
+            };
+        }
+        let result =
+            check_for_updates_with_client_at(client, url, current_version, || now_ms).await;
+        self.record_result(&result, now_ms);
+        result
+    }
+}
+
 /// Query the official `Peaperfish/wrapped` GitHub Releases API once.
 pub async fn check_for_updates(current_version: &str) -> UpdateCheckResult {
     let client = match build_client(REQUEST_TIMEOUT) {
@@ -343,6 +447,15 @@ pub async fn check_for_updates_with_client(
     client: &reqwest::Client,
     url: &str,
     current_version: &str,
+) -> UpdateCheckResult {
+    check_for_updates_with_client_at(client, url, current_version, now_utc_ms).await
+}
+
+async fn check_for_updates_with_client_at(
+    client: &reqwest::Client,
+    url: &str,
+    current_version: &str,
+    now_ms: impl Fn() -> i64,
 ) -> UpdateCheckResult {
     let user_agent = format!("Wrapped/{current_version}");
     let ua_header = match HeaderValue::from_str(&user_agent) {
@@ -381,7 +494,7 @@ pub async fn check_for_updates_with_client(
         }
     }
 
-    handle_release_response(current_version, status, &headers, &body, now_utc_ms())
+    handle_release_response(current_version, status, &headers, &body, now_ms())
 }
 
 /// Open a validated official `Peaperfish/wrapped` GitHub release page in the
