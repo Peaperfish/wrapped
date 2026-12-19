@@ -3,6 +3,8 @@
   // Settings on the right) and the tab-specific title / actions row below it.
   import DateRangePicker from "./DateRangePicker.svelte";
   import { type Preset, type Range, type Ymd, rangeButtonLabel, rangeLabel } from "./dates";
+  import brandDark from "../assets/brand-dark.png";
+  import brandLight from "../assets/brand-light.png";
 
   type Tab = "overview" | "now" | "recaps";
 
@@ -80,7 +82,27 @@
 
 <header class="bar">
   <div class="topbar">
-    <span class="brand">Wrapped</span>
+    <span class="brand">
+      <img
+        class="brand-mark brand-mark-dark"
+        src={brandDark}
+        alt=""
+        width="23"
+        height="16"
+        aria-hidden="true"
+        draggable="false"
+      />
+      <img
+        class="brand-mark brand-mark-light"
+        src={brandLight}
+        alt=""
+        width="23"
+        height="16"
+        aria-hidden="true"
+        draggable="false"
+      />
+      <span>Wrapped</span>
+    </span>
     <nav class="tabs" aria-label="View">
       {#each tabs as [t, title] (t)}
         <button
@@ -217,10 +239,31 @@
   }
   .brand {
     justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 0.01em;
     color: var(--text);
+  }
+  .brand-mark {
+    width: 23px;
+    height: 16px;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  .brand-mark-dark {
+    display: block;
+  }
+  .brand-mark-light {
+    display: none;
+  }
+  :global(:root[data-theme="light"]) .brand-mark-dark {
+    display: none;
+  }
+  :global(:root[data-theme="light"]) .brand-mark-light {
+    display: block;
   }
   .tabs {
     justify-self: center;

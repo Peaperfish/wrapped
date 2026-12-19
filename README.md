@@ -1,3 +1,9 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/branding/logo-light.png">
+  <img alt="Wrapped logo" src="assets/branding/logo-light.png" width="88">
+</picture>
+
 # Wrapped
 
 Wrapped is a local-only desktop app that shows how you spend time on your computer, displays live hardware stats, and turns your activity into recaps.
@@ -54,9 +60,26 @@ The dashboard (`dashboard/`, Tauri + Svelte) also needs Node.js 20.19+. See the 
 
 To try the Milestone 0 spike (macOS only), see the [spike README](spikes/README.md).
 
+## Branding and icons
+
+Normalized high-resolution master brand assets live in `assets/branding/` (not copied into release packages):
+
+- `assets/branding/logo-dark.png` and `assets/branding/logo-light.png` (`1024×720`): full-colour ribbon W marks for dark and light backgrounds.
+- `assets/branding/logo-monochrome.png` (`1024×720`): simplified monochrome mark for menu bar and system tray icons.
+- `assets/branding/macos-app-icon.png` (`1024×1024`): macOS squircle application icon master.
+- `assets/branding/windows-app-icon.png` (`1024×1024`): Windows rounded-square application icon master.
+
+All derived platform assets — multi-resolution `dashboard/icons/icon.icns` and `dashboard/icons/icon.ico`, Tauri PNG icons, macOS menu bar template images (`crates/collector/assets/macos/`), Windows theme-aware tray icons (`crates/collector/assets/windows/`), and compact dashboard UI marks (`dashboard/ui/src/assets/` and `dashboard/ui/public/favicon.png`) — are generated reproducibly with Python 3 standard library only:
+
+```sh
+python3 scripts/generate-icons.py
+```
+
+To re-normalize from raw exported PNGs into `assets/branding/` and regenerate all derived assets, pass `--import-sources <folder>`. See [TRADEMARKS.md](TRADEMARKS.md) for branding and trademark guidelines.
+
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Please also read the [Code of Conduct](CODE_OF_CONDUCT.md) and [Security policy](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please also read the [Code of Conduct](CODE_OF_CONDUCT.md), [Security policy](SECURITY.md), and [Trademarks and Branding Policy](TRADEMARKS.md).
 
 ## License
 

@@ -50,6 +50,10 @@ BUILT="$REPO/target/release/Wrapped.app"
 HEAD_HASH=$(git rev-parse --short HEAD)
 NEW_VERSION=$(app_version "$BUILT")
 [ -x "$BUILT/$DASH_EXE_REL" ] || die "the build has no dashboard at $DASH_REL"
+[ -s "$BUILT/Contents/Resources/icon.icns" ] || die "the build is missing Wrapped.app icon.icns"
+[ -s "$BUILT/$DASH_REL/Contents/Resources/icon.icns" ] || die "the build is missing Wrapped Dashboard.app icon.icns"
+[ "$(plist_get "$BUILT" CFBundleIconFile)" = "icon" ] || die "Wrapped.app Info.plist is missing CFBundleIconFile"
+[ "$(plist_get "$BUILT/$DASH_REL" CFBundleIconFile)" = "icon" ] || die "Wrapped Dashboard.app Info.plist is missing CFBundleIconFile"
 NEW_DASH_VERSION=$(app_version "$BUILT/$DASH_REL")
 [ "$NEW_DASH_VERSION" = "$NEW_VERSION" ] ||
     die "built versions differ: collector $NEW_VERSION, dashboard $NEW_DASH_VERSION"
@@ -107,6 +111,8 @@ else
     mv "$TMP/Wrapped.app" "$DEST"
 fi
 rm -rf "$TMP" # holds the previous app after a swap
+"$LSREGISTER" -f "$DEST" 2>/dev/null || true
+"$LSREGISTER" -f "$DEST/$DASH_REL" 2>/dev/null || true
 
 # 4. Relaunch and verify.
 open "$DEST"

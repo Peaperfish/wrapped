@@ -44,4 +44,23 @@ fn main() {
         },
     };
     println!("cargo:rustc-env=WRAPPED_BUILD_ID={id}");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let manifest_dir =
+            std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+        let icon = manifest_dir
+            .join("..")
+            .join("..")
+            .join("dashboard")
+            .join("icons")
+            .join("icon.ico");
+        println!("cargo:rerun-if-changed={}", icon.display());
+        let icon_str = icon.to_str().expect("icon.ico path must be valid UTF-8");
+        let mut res = tauri_winres::WindowsResource::new();
+        res.set_icon(icon_str);
+        res.set("ProductName", "Wrapped");
+        res.set("FileDescription", "Wrapped");
+        res.compile()
+            .expect("failed to compile Windows icon resource for wrapped-collector");
+    }
 }

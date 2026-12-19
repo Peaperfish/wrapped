@@ -37,9 +37,10 @@ cargo build -q --release -p wrapped-dashboard --features custom-protocol
 APP=target/release/Wrapped.app
 DASH="$APP/Contents/Helpers/Wrapped Dashboard.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$DASH/Contents/MacOS" "$DASH/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DASH/Contents/MacOS" "$DASH/Contents/Resources"
 cp target/release/wrapped-collector "$APP/Contents/MacOS/wrapped-collector"
 cp target/release/wrapped-dashboard "$DASH/Contents/MacOS/wrapped-dashboard"
+cp dashboard/icons/icon.icns "$APP/Contents/Resources/icon.icns"
 cp dashboard/icons/icon.icns "$DASH/Contents/Resources/icon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -50,6 +51,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key>         <string>io.github.peaperfish.wrapped</string>
     <key>CFBundleName</key>               <string>Wrapped</string>
     <key>CFBundleExecutable</key>         <string>wrapped-collector</string>
+    <key>CFBundleIconFile</key>           <string>icon</string>
     <key>CFBundlePackageType</key>        <string>APPL</string>
     <key>CFBundleShortVersionString</key> <string>$VERSION</string>
     <key>CFBundleVersion</key>            <string>$BUILD</string>

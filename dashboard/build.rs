@@ -44,5 +44,9 @@ fn main() {
         },
     };
     println!("cargo:rustc-env=WRAPPED_BUILD_ID={id}");
+    for name in ["icon.ico", "icon.icns"] {
+        let p = std::path::Path::new("icons").join(name);
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
     tauri_build::build();
 }

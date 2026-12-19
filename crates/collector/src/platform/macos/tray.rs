@@ -25,20 +25,27 @@ use std::path::PathBuf;
 use chrono::{Local, TimeZone};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSWorkspace,
+    NSApplication, NSApplicationDelegate, NSBitmapImageRep, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSStatusBar, NSStatusItem, NSWorkspace,
 };
 use objc2_foundation::{
-    NSNotification, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults,
+    NSData, NSNotification, NSObject, NSObjectProtocol, NSSize, NSString, NSURL, NSUserDefaults,
 };
 use wrapped_core::{Clock, Pause, SystemClock};
 
 use super::{log, with_state};
 
-/// `NSSquareStatusItemLength`
-const SQUARE_LENGTH: f64 = -2.0;
+/// `NSVariableStatusItemLength` lets AppKit size the button to our 22x18 pt
+/// template mark with standard menu-bar padding instead of squeezing a wide W.
+const VARIABLE_LENGTH: f64 = -1.0;
+
+const MENU_BAR_ICON_1X: &[u8] = include_bytes!("../../../assets/macos/menubar-template.png");
+const MENU_BAR_ICON_2X: &[u8] = include_bytes!("../../../assets/macos/menubar-template@2x.png");
+const MENU_BAR_ICON_SIZE: NSSize = NSSize::new(22.0, 18.0);
 
 /// Stable `NSStatusItem.autosaveName` so macOS persists positioning across
 /// application and system restarts.
@@ -288,29 +295,44 @@ fn status_text(paused: bool, p: Pause) -> String {
     }
 }
 
-fn set_icon(item: &NSStatusItem, paused: bool, mtm: MainThreadMarker) {
-    let Some(button) = item.button(mtm) else {
-        return;
-    };
-    let symbol = if paused {
-        "pause.circle"
-    } else {
-        "chart.bar.fill"
-    };
+fn menu_bar_image(paused: bool) -> Option<Retained<NSImage>> {
+    let img = NSImage::initWithSize(NSImage::alloc(), MENU_BAR_ICON_SIZE);
+    let mut loaded = 0usize;
+    for bytes in [MENU_BAR_ICON_1X, MENU_BAR_ICON_2X] {
+        let data = NSData::with_bytes(bytes);
+        if let Some(rep) = NSBitmapImageRep::imageRepWithData(&data) {
+            rep.setSize(MENU_BAR_ICON_SIZE);
+            img.addRepresentation(&rep);
+            loaded += 1;
+        }
+    }
+    if loaded == 0 {
+        return None;
+    }
+    img.setTemplate(true);
     let desc = NSString::from_str(if paused {
         "Wrapped (paused)"
     } else {
         "Wrapped"
     });
-    match NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(symbol),
-        Some(&desc),
-    ) {
+    img.setAccessibilityDescription(Some(&desc));
+    Some(img)
+}
+
+fn set_icon(item: &NSStatusItem, paused: bool, mtm: MainThreadMarker) {
+    let Some(button) = item.button(mtm) else {
+        return;
+    };
+    button.setAppearsDisabled(paused);
+    match menu_bar_image(paused) {
         Some(img) => {
-            img.setTemplate(true);
+            button.setTitle(&NSString::from_str(""));
             button.setImage(Some(&img));
         }
-        None => button.setTitle(&NSString::from_str(if paused { "W‖" } else { "W" })),
+        None => {
+            button.setImage(None);
+            button.setTitle(&NSString::from_str(if paused { "W‖" } else { "W" }));
+        }
     }
 }
 
@@ -357,7 +379,7 @@ fn preserve_preferred_position_across(defaults: &NSUserDefaults, remove: impl Fn
 
 fn build_widgets(delegate: &Delegate, mtm: MainThreadMarker) -> StatusWidgets {
     seed_preferred_position_once(&NSUserDefaults::standardUserDefaults());
-    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(SQUARE_LENGTH);
+    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(VARIABLE_LENGTH);
     status_item.setAutosaveName(Some(&NSString::from_str(AUTOSAVE_NAME)));
     status_item.setVisible(true);
 
@@ -440,8 +462,6 @@ pub fn refresh() {
 
 #[cfg(test)]
 mod tests {
-    use objc2::AnyThread;
-
     use super::*;
 
     #[test]
@@ -474,5 +494,36 @@ mod tests {
         assert_eq!(defaults.doubleForKey(&pos_key), 320.0);
 
         defaults.removePersistentDomainForName(&ns_suite);
+    }
+
+    #[test]
+    fn menu_bar_template_image_loads_1x_and_2x_reps_for_light_and_dark_appearances() {
+        let active = menu_bar_image(false).expect("active menu bar template image should load");
+        assert!(active.isTemplate());
+        assert_eq!(active.size(), MENU_BAR_ICON_SIZE);
+        assert_eq!(
+            active
+                .accessibilityDescription()
+                .map(|s| s.to_string())
+                .as_deref(),
+            Some("Wrapped")
+        );
+        let reps = active.representations();
+        assert_eq!(reps.len(), 2);
+        let dims: Vec<(isize, isize)> = reps
+            .iter()
+            .map(|r| (r.pixelsWide(), r.pixelsHigh()))
+            .collect();
+        assert_eq!(dims, vec![(22, 18), (44, 36)]);
+
+        let paused = menu_bar_image(true).expect("paused menu bar template image should load");
+        assert!(paused.isTemplate());
+        assert_eq!(
+            paused
+                .accessibilityDescription()
+                .map(|s| s.to_string())
+                .as_deref(),
+            Some("Wrapped (paused)")
+        );
     }
 }
