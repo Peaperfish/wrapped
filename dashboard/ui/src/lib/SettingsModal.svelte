@@ -167,6 +167,7 @@
     inset: 0;
     z-index: 50;
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
     place-items: center;
     background: var(--overlay-bg);
     backdrop-filter: blur(var(--overlay-blur));
@@ -179,6 +180,7 @@
     height: min(640px, 100%);
     display: grid;
     grid-template-columns: 190px 1fr;
+    grid-template-rows: minmax(0, 1fr);
     background: var(--modal-bg);
     border: 1px solid var(--modal-border);
     border-radius: var(--radius);
@@ -193,6 +195,9 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   nav h2 {
     margin: 0 8px;
@@ -224,6 +229,7 @@
   .content {
     position: relative;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }
@@ -247,6 +253,7 @@
     overscroll-behavior: contain;
     padding: 20px 24px 24px;
     flex: 1;
+    min-height: 0;
     user-select: text;
     -webkit-user-select: text;
   }
